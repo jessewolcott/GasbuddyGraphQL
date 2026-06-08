@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GasBuddy GraphQL Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1>GasBuddy GraphQL Dashboard</h1>
+      <p class="subtitle">
+        Query <code>gasbuddy.com/graphql</code> from your machine, map the response onto
+        station name / address / prices / distance / last-updated, and save favorites for
+        scripts or Home Assistant.
+      </p>
+    </div>
+    <div class="connection-status" id="connectionStatus">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">Checking connection&hellip;</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Location / GPS panel -->
+    <section class="card" id="locationCard">
+      <h2>Search location (GPS)</h2>
+      <p class="hint">
+        These coordinates are merged into your query variables as <code>lat</code> /
+        <code>lng</code> / <code>search</code>, and used to compute the distance to each
+        station.
+      </p>
+      <div class="grid-3">
+        <label>Latitude
+          <input type="number" id="searchLat" step="any" placeholder="e.g. 33.7490" />
+        </label>
+        <label>Longitude
+          <input type="number" id="searchLng" step="any" placeholder="e.g. -84.3880" />
+        </label>
+        <label>Search term (zip / city)
+          <input type="text" id="searchTerm" placeholder="optional, e.g. 30301" />
+        </label>
+      </div>
+      <div class="button-row">
+        <button id="useMyLocationBtn" type="button">📍 Use my location</button>
+        <button id="applyLocationBtn" type="button" class="primary">Apply to query variables</button>
+        <span class="hint" id="locationHint"></span>
+      </div>
+    </section>
+
+    <!-- Query builder -->
+    <section class="card" id="builderCard">
+      <h2>Query builder</h2>
+      <div class="button-row">
+        <label class="select-label">Load example
+          <select id="exampleSelect">
+            <option value="">Choose an example query&hellip;</option>
+          </select>
+        </label>
+        <label class="select-label">Load favorite
+          <select id="favoriteSelect">
+            <option value="">Choose a saved favorite&hellip;</option>
+          </select>
+        </label>
+      </div>
+
+      <label>Operation name (optional)
+        <input type="text" id="operationName" placeholder="e.g. LocationBySearchTerm" />
+      </label>
+
+      <label>GraphQL query
+        <textarea id="queryInput" rows="14" spellcheck="false" placeholder="query { ... }"></textarea>
+      </label>
+
+      <label>Variables (JSON)
+        <textarea id="variablesInput" rows="5" spellcheck="false">{}</textarea>
+      </label>
+
+      <div class="button-row">
+        <button id="runQueryBtn" type="button" class="primary">▶ Run query</button>
+        <button id="saveFavoriteBtn" type="button">☆ Save as favorite</button>
+        <span class="hint" id="runHint"></span>
+      </div>
+    </section>
+
+    <!-- Response viewer -->
+    <section class="card" id="responseCard">
+      <h2>Response</h2>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="formatted">Formatted JSON</button>
+        <button class="tab-btn" data-tab="schema">Response schema</button>
+        <button class="tab-btn" data-tab="raw">Raw</button>
+      </div>
+      <pre class="response-view" id="formattedView" data-tab-panel="formatted">Run a query to see the response here.</pre>
+      <pre class="response-view hidden" id="schemaView" data-tab-panel="schema"></pre>
+      <pre class="response-view hidden" id="rawView" data-tab-panel="raw"></pre>
+    </section>
+
+    <!-- Field mapping -->
+    <section class="card" id="mappingCard">
+      <h2>Field mapping</h2>
+      <p class="hint">
+        Tell the dashboard where to find each value in the JSON response, using dot paths.
+        Use <code>field[]</code> to map over an array, and
+        <code>prices[fuelProduct=regular_gas].credit.formattedPrice</code>-style filters to
+        pick a specific item out of an array by a field's value.
+      </p>
+
+      <label>Path to the list of stations (or a single station object)
+        <input type="text" id="resultsPath" placeholder="e.g. data.locationBySearchTerm.stations.results" />
+      </label>
+
+      <div class="grid-2" id="fieldPathGrid"></div>
+
+      <div class="button-row">
+        <button id="applyMappingBtn" type="button" class="primary">Map fields</button>
+        <span class="hint" id="mappingHint"></span>
+      </div>
+
+      <div id="mappingResults"></div>
+    </section>
+
+    <!-- Favorites -->
+    <section class="card" id="favoritesCard">
+      <h2>Favorite queries</h2>
+      <p class="hint">
+        Saved favorites include the query, variables and field mapping, and can be exported
+        as a <code>curl</code> command or a Home Assistant <code>rest</code> sensor that
+        talks to this dashboard's local proxy &mdash; so Home Assistant never has to deal
+        with GasBuddy's CSRF token directly.
+      </p>
+      <div id="favoritesList" class="favorites-list">
+        <p class="hint">No favorites saved yet. Run a query and click &ldquo;Save as favorite&rdquo;.</p>
+      </div>
+    </section>
+
+    <!-- Connection settings -->
+    <section class="card" id="settingsCard">
+      <h2>Connection settings</h2>
+      <p class="hint">
+        The dashboard gets past GasBuddy's Cloudflare/CSRF protection on its own: it launches a
+        headless browser in the background to solve the challenge and refresh the
+        <code>gbcsrf</code> token + cookies automatically (every ~25 minutes, or whenever
+        GasBuddy rejects a request). You shouldn't normally need to do anything here — the
+        manual override below is a fallback for machines where that headless browser can't run.
+      </p>
+      <div class="token-status" id="tokenStatus">
+        <span class="status-dot" id="tokenStatusDot"></span>
+        <span id="tokenStatusText">Checking token status&hellip;</span>
+        <button id="refreshTokenBtn" type="button">Refresh token now</button>
+      </div>
+      <details class="manual-override">
+        <summary>Manual override (advanced / fallback)</summary>
+        <p class="hint">
+          If the automatic headless-browser refresh isn't available (e.g.
+          <code>npx playwright install chromium</code> hasn't been run) or GasBuddy is blocking
+          this machine outright, paste a token/cookie captured from your own browser's developer
+          tools (Network tab &rarr; a request to <code>/graphql</code> &rarr; copy the
+          <code>gbcsrf</code> request header and <code>cookie</code> header). A saved override
+          always takes priority over the automatic refresh.
+        </p>
+        <div class="grid-2">
+          <label>Manual CSRF token (<code>gbcsrf</code> header)
+            <input type="text" id="manualCsrf" placeholder="optional override" />
+          </label>
+          <label>Manual cookie header
+            <input type="text" id="manualCookie" placeholder="optional override" />
+          </label>
+        </div>
+        <div class="button-row">
+          <button id="saveSettingsBtn" type="button">Save override</button>
+          <button id="clearSettingsBtn" type="button">Clear override</button>
+          <span class="hint" id="settingsHint"></span>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <!-- Export modal -->
+  <div class="modal hidden" id="exportModal">
+    <div class="modal-content">
+      <button class="modal-close" id="closeExportModal" type="button">&times;</button>
+      <h2 id="exportTitle">Export favorite</h2>
+      <div class="tabs">
+        <button class="tab-btn active" data-export-tab="curl">curl</button>
+        <button class="tab-btn" data-export-tab="ha">Home Assistant</button>
+        <button class="tab-btn" data-export-tab="json">Raw JSON</button>
+      </div>
+      <pre class="response-view" id="exportCurl" data-export-panel="curl"></pre>
+      <pre class="response-view hidden" id="exportHa" data-export-panel="ha"></pre>
+      <pre class="response-view hidden" id="exportJson" data-export-panel="json"></pre>
+      <div class="button-row">
+        <button id="copyExportBtn" type="button" class="primary">📋 Copy to clipboard</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/lib/mapping.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
